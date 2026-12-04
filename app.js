@@ -13,7 +13,7 @@ const { gmailSend } = require('./gmail');
 const { pool } = require('./db');
 const passport = require('passport');
 require('./passport-setup');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -48,22 +48,47 @@ app.use(passport.initialize());
 app.use(passport.session());
 
 // ---------- Rate Limiter (DDos and DoS attacks best-effort prevent) ----------
+const WINDOW_MS = 5 * 60 * 1000;
+
+const secondsLeft = (req) => {
+  const reset = req.rateLimit?.resetTime;
+  return reset
+    ? Math.max(1, Math.ceil((reset.getTime() - Date.now()) / 1000))
+    : Math.ceil(WINDOW_MS / 1000);
+};
+
+// helper to properly mask ipv6 into the /56 subnet so that resetKey() works properly
+const limiterKey = (req) => ipKeyGenerator(req.ip);
+
+// signup + login: redirect back to the page the user was on, with a wait time
 const authLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000,   // 5 minutes in ms
-  max: 10,                    // max 10 attempts per window
-  message: 'Too many attempts, please wait a few minutes.'
+  windowMs: WINDOW_MS,
+  max: 10,
+  handler: (req, res) => {
+    const page = req.originalUrl.startsWith('/login') ? 'login.html' : 'signup.html';
+    res.redirect(`/${page}?error=${encodeURIComponent('Too many attempts.')}&wait=${secondsLeft(req)}`);
+  }
 });
 
+// resend: called with fetch(), so answer with JSON
 const otpLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000,
+  windowMs: WINDOW_MS,
   max: 5,
-  message: 'Too many OTP requests, please wait a few minutes.'
+  handler: (req, res) => {
+    res.status(429).json({ error: 'Too many OTP requests.', retryAfter: secondsLeft(req) });
+  }
 });
 
+// verify: plain form POST, so redirect back to the OTP page
 const verifyLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000,   // 5 minutes
-  max: 5,                    // 5 OTP attempts
-  message: 'Too many OTP attempts. Please request a new code.'
+  windowMs: WINDOW_MS,
+  max: 5,
+  handler: (req, res) => {
+    res.redirect(
+      '/otp.html?error=' + encodeURIComponent('Too many OTP attempts.') +
+      '&wait=' + secondsLeft(req)
+    );
+  }
 });
 
 const downloadLimiter = rateLimit({ // unreasonable traffic
@@ -218,8 +243,12 @@ app.post('/signup', authLimiter, async (req, res) => {
     try {
       await gmailSend(mailOptions);   
       console.log('✅ OTP email sent');
+
+      verifyLimiter.resetKey(limiterKey(req));
+      otpLimiter.resetKey(limiterKey(req)); // reset blocks
+
       req.session.pendingEmail = email;
-      return res.redirect('/otp.html');           // respond once
+      return res.redirect('/otp.html?fresh=1');           // respond once, also allow to reset sessionStorage blocks
     } catch (err) {
       console.error('❌ OTP Error:', err?.response?.body || err);
       return res.status(500).json({ error: "Failed to send email" }); // single response
@@ -275,6 +304,9 @@ app.get('/resend-otp', otpLimiter, async (req, res) => {
   try {
     await gmailSend(mailOptions); 
     console.log('✅ OTP email resent');
+
+    verifyLimiter.resetKey(limiterKey(req));
+
     return res.json({ success: true });      
   } catch (err) {
     console.error('❌ OTP Resend Error:', err?.errors || err);
@@ -288,9 +320,17 @@ app.post('/verify', verifyLimiter, async (req, res) => {
   const email = req.session.pendingEmail;
 
   const record = otpStore[email];
-  if (!record) return res.redirect("/otp.html?error=No OTP found, please sign up again.");
-  if (Date.now() > record.expires) return res.redirect("/otp.html?error=OTP expired, please sign up again.");
-  if (record.otp !== otp) return res.redirect("/otp.html?error=Invalid OTP");
+  if (!record) return res.redirect('/otp.html?fatal=1&error=' + encodeURIComponent('No OTP found, please sign up again.'));
+  if (Date.now() > record.expires) return res.redirect('/otp.html?fatal=1&error=' + encodeURIComponent('OTP expired, please sign up again.'));
+  if (record.otp !== otp) {
+    if (req.rateLimit?.remaining === 0) {   // this was the 5th attempt, and the code is incorrect
+      return res.redirect(
+        '/otp.html?error=' + encodeURIComponent('Too many OTP attempts.') +
+        '&wait=' + secondsLeft(req)
+      );
+    }
+    return res.redirect('/otp.html?error=Invalid+OTP');   // not fatal
+  }
 
   try {
     // Insert into DB only now
@@ -300,6 +340,9 @@ app.post('/verify', verifyLimiter, async (req, res) => {
       RETURNING id, email, created_at
     `;
     const { rows } = await pool.query(q, [email, record.passwordHash]);
+
+    verifyLimiter.resetKey(limiterKey(req));
+    otpLimiter.resetKey(limiterKey(req));// clear blocks
 
     // Mark session as logged in
     req.session.user = { id: rows[0].id, email: rows[0].email };
