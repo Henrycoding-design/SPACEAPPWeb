@@ -85,9 +85,9 @@
     </main>
 
     <script>
-      // show backend error message if present
       const params = new URLSearchParams(window.location.search);
-      if (params.has("error")) {
+
+      if (params.has("error") && !params.has("wait")) {
         const box = document.getElementById("error-box");
         const text = document.getElementById("error-text");
         box.classList.remove("d-none");
@@ -95,12 +95,47 @@
         text.textContent = params.get("error");
         setTimeout(() => {
           box.classList.remove("show");
-          setTimeout(() =>{
-            box.classList.add("d-none");
-          }, 200);
+          setTimeout(() => box.classList.add("d-none"), 200);
         }, 5000);
+      }
+      if (params.has("error") || params.has("wait")) {
         history.replaceState(null, "", location.pathname);
       }
+
+      // ---- rate-limit countdown ----
+      (() => {
+        const KEY = "authLockUntil";
+        const box = document.getElementById("error-box");
+        const text = document.getElementById("error-text");
+        const submitBtn = document.querySelector('form button[type="submit"]');
+        const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+        const wait = parseInt(params.get("wait"), 10);
+        if (wait > 0) {
+          try { localStorage.setItem(KEY, String(Date.now() + wait * 1000)); } catch {}
+        }
+
+        let until = 0;
+        try { until = parseInt(localStorage.getItem(KEY), 10) || 0; } catch {}
+        if (until <= Date.now()) return;
+
+        function tick() {
+          const left = Math.ceil((until - Date.now()) / 1000);
+          if (left <= 0) {
+            try { localStorage.removeItem(KEY); } catch {}
+            box.classList.remove("show");
+            box.classList.add("d-none");
+            submitBtn.disabled = false;
+            return;
+          }
+          text.textContent = `Too many attempts. Please try again in ${fmt(left)}.`;
+          box.classList.remove("d-none");
+          box.classList.add("show");
+          submitBtn.disabled = true;
+          setTimeout(tick, 1000);
+        }
+        tick();
+      })();
 
       // bootstrap validation (no stray checkMatch() call here)
       (() => {
@@ -130,4 +165,3 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
   </body>
 </html>
-
