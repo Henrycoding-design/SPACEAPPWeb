@@ -620,10 +620,10 @@ app.post('/api/delivery', deliveryRequestsLimiter, upload.none(),  async (req, r
     cleanupCooldown();
 
     // Choose the correct download link
-    const downloadLinks = { // switched from bmac to ko-fi
-      'api_worker': {'v4.0': 'https://ko-fi.com/s/21fd0399f2'},
-      'core_engine': {'v4.0': 'https://ko-fi.com/s/3754ba30df', 'v4.2': 'https://ko-fi.com/s/ebb938375c'},
-      'map': {'v4.0': 'https://ko-fi.com/s/d8d485986f'},
+    const downloadLinks = { // switched from kofi to bmac
+      'api_worker': {'v4.0': 'https://buymeacoffee.com/VoTanBinh/e/485556'},
+      'core_engine': {'v4.0': 'https://buymeacoffee.com/VoTanBinh/e/485223', 'v4.2': 'https://buymeacoffee.com/VoTanBinh/e/485291'},
+      'map': {'v4.0': 'https://buymeacoffee.com/VoTanBinh/e/485562'},
       'full_stack': {'v3.0':'https://github.com/Henrycoding-design/SpaceappwebOpenSrc'},
     };
     const downloadLink = downloadLinks[module][version] || null;
