@@ -444,7 +444,7 @@ app.post('/freeregister', downloadLimiter, async (req, res) => {
       ? 'https://github.com/Henrycoding-design/SPACEAPPEXE/releases/download/v5.6.8/SPACEAPP-macOS.zip'
       : platform === 'Linux'
       ? 'https://github.com/Henrycoding-design/SPACEAPPEXE/releases/download/v5.6.8/SPACEAPP-Linux-AppImage.zip'
-      : 'https://github.com/Henrycoding-design/SPACEAPPEXE/releases/download/v5.6.8/SPACEAPP-Stable-v5-6-6-Installer-x64.exe'
+      : 'https://github.com/Henrycoding-design/SPACEAPPEXE/releases/download/v5.6.8/SPACEAPP-Stable-v5-6-8-Installer-x64.exe'
   };
 
   const modelsLinks = {
